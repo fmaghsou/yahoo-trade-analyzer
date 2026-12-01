@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+import awards as aw
 import backtest as bt
 import config as C
 import data_sources as ds
@@ -147,8 +148,8 @@ if ctx["value_source"] == "estimate":
 elif not live["stats_source"] or not has_market:
     st.warning("Some live data failed to load, so results are less reliable. See the Data check tab.")
 
-tab_trade, tab_ideas, tab_back, tab_teams, tab_data = st.tabs(
-    ["Trade analyzer", "Trade ideas", "Backtest", "Teams & playoff odds", "Data check"])
+tab_trade, tab_ideas, tab_awards, tab_back, tab_teams, tab_data = st.tabs(
+    ["Trade analyzer", "Trade ideas", "Awards", "Backtest", "Teams & playoff odds", "Data check"])
 
 SETTINGS_KEY = json.dumps(S, sort_keys=True)
 
@@ -298,6 +299,74 @@ with tab_teams:
                "and K/DEF scoring are assumptions, so treat odds as a guide.")
     pick = st.selectbox("View roster", list(rosters_raw))
     st.dataframe(player_rows(sorted(ctx["rosters"][pick], key=lambda p: -p["ppg"])))
+
+# ---- Awards --------------------------------------------------------------------------------
+@st.cache_data(ttl=6 * 3600, show_spinner="Tallying the season (this takes a little while)...")
+def season_awards(played_weeks):
+    """Reads every team's lineup for every finished week, so it's cached for 6 hours."""
+    try:
+        return {"error": None, **aw.build_awards(yh.fetch_season(yahoo_config(), played_weeks))}
+    except yh.YahooError as e:
+        return {"error": str(e)}
+    except Exception as e:     # unexpected response shape: show it instead of crashing
+        return {"error": f"Unexpected Yahoo response ({type(e).__name__}: {e})"}
+
+
+with tab_awards:
+    if not use_yahoo:
+        st.info("Awards need the live Yahoo connection, which isn't working right now. "
+                "See the Data check tab.")
+    else:
+        st.write("The best pickup, the most lopsided trade, and the drop someone regrets. "
+                 "A player only counts in weeks he was in the starting lineup after the move.")
+        if st.button("Show season awards", type="primary") or st.session_state.get("awards_on"):
+            st.session_state["awards_on"] = True
+            a = season_awards(games_played)
+            if a["error"]:
+                st.error(f"Couldn't build the awards: {a['error']}")
+            else:
+                c1, c2, c3 = st.columns(3)
+                with c1, st.container(border=True):
+                    st.markdown("#### 🏆 Pickup of the Season")
+                    for i, r in enumerate(a["pickups"]):
+                        if i == 0:
+                            st.markdown(f"**{r['player']}** ({r['pos']}), picked up by "
+                                        f"**{r['team']}** {r['how']}  \n{r['pts']} points as a starter.  \n"
+                                        f"*{r['comment']}*")
+                        else:
+                            st.caption(f"#{i + 1}: {r['player']} ({r['team']}), {r['pts']} points")
+                    if not a["pickups"]:
+                        st.write("No pickups have started a game yet.")
+                with c2, st.container(border=True):
+                    st.markdown("#### 🤝 Trade of the Season")
+                    for i, r in enumerate(a["trades"]):
+                        if i == 0:
+                            st.markdown(f"**{r['winner']}** won the trade with **{r['loser']}**.  \n"
+                                        f"Got {', '.join(r['winner_got'])}: {r['winner_pts']} points.  \n"
+                                        f"Gave {', '.join(r['loser_got'])}: {r['loser_pts']} points.  \n"
+                                        f"*{r['comment']}*")
+                        else:
+                            st.caption(f"#{i + 1}: {r['winner']} over {r['loser']}, "
+                                       f"{r['winner_pts']} to {r['loser_pts']}")
+                    if not a["trades"]:
+                        st.write("No trades have had a full week to play out yet.")
+                with c3, st.container(border=True):
+                    st.markdown("#### 🗑️ Worst Drop")
+                    for i, r in enumerate(a["drops"]):
+                        if i == 0:
+                            st.markdown(f"**{r['team']}** dropped **{r['player']}** ({r['pos']}).  \n"
+                                        f"He's scored {r['pts']} points as a starter since.  \n"
+                                        f"*{r['comment']}*")
+                        else:
+                            st.caption(f"#{i + 1}: {r['team']} dropped {r['player']}, "
+                                       f"{r['pts']} points since")
+                    if not a["drops"]:
+                        st.write("No dropped player has hurt anyone yet.")
+                st.text_area("Copy for WhatsApp", aw.whatsapp_text(a), height=130)
+                since = f" since {a['since']:%b %d}" if a["since"] else ""
+                st.caption(f"Based on {a['moves_counted']} league moves{since} and "
+                           f"{a['weeks']} finished weeks. Kickers and defenses aren't included. "
+                           "Updates every 6 hours.")
 
 # ---- Data check -----------------------------------------------------------------------------
 with tab_data:

@@ -192,3 +192,87 @@ def roster_diff(live_rosters, file_rosters):
             out.append({"Team": team, "Only on Yahoo": ", ".join(sorted(a - b)) or "-",
                         "Only in backup file": ", ".join(sorted(b - a)) or "-"})
     return out
+
+
+# ---------------------------------------------------------------- season awards -----
+# Used only by the Awards tab. Heavier than the main load (one call per team per week),
+# so the app runs it on request and caches the result for hours.
+def parse_transactions(root):
+    """Completed adds, drops, and trades. One entry per transaction, each with its players."""
+    out = []
+    for tx in root.iter("transaction"):
+        if _text(tx, "status") != "successful":
+            continue
+        moves = []
+        for p in tx.iter("player"):
+            td = p.find("transaction_data")
+            pos = (_text(p, "display_position") or "").split(",")[0]
+            moves.append({"pkey": _text(p, "player_key"), "name": clean_name(_text(p, "name/full")),
+                          "pos": pos, "type": _text(td, "type"),
+                          "src": _text(td, "source_team_key"),
+                          "src_type": _text(td, "source_type"),
+                          "dst": _text(td, "destination_team_key")})
+        out.append({"type": _text(tx, "type"), "ts": _num(tx, "timestamp", int),
+                    "faab": _text(tx, "faab_bid"), "moves": moves})
+    return out
+
+
+def parse_week_roster(root):
+    """{player_key: {name, pos, slot, pts}} for one team in one week, with that week's
+    league-scored points (Yahoo's own scoring, so no guesswork)."""
+    out = {}
+    for p in root.iter("player"):
+        out[_text(p, "player_key")] = {
+            "name": clean_name(_text(p, "name/full")),
+            "pos": _text(p, "primary_position"),
+            "slot": _text(p, "selected_position/position"),
+            "pts": _num(p, "player_points/total")}
+    return out
+
+
+def parse_week_ends(root):
+    """{week: last date of that fantasy week}."""
+    out = {}
+    for gw in root.iter("game_week"):
+        try:
+            out[int(_text(gw, "week"))] = dt.date.fromisoformat(_text(gw, "end"))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def fallback_week_ends(season):
+    """If Yahoo's week calendar can't be read: NFL week 1 ends on the Monday after the
+    first Sunday of September's second week; every later week ends 7 days after."""
+    first = dt.date(season, 9, 14) if season == 2026 else dt.date(season, 9, 8)
+    return {w: first + dt.timedelta(days=7 * (w - 1)) for w in range(1, 19)}
+
+
+def fetch_season(cfg, played_weeks):
+    """Everything the Awards tab needs: team names, all completed moves, and every team's
+    roster with points for each finished week."""
+    missing = [k for k in REQUIRED if not cfg.get(k)]
+    if missing:
+        raise YahooError(f"Streamlit Secrets [yahoo] is missing: {', '.join(missing)}.")
+    token = access_token(cfg)
+    lk = cfg["league_key"]
+    game_key = lk.split(".")[0]
+    _, _, keys = parse_standings(_get(token, f"league/{lk}/standings"))
+    names = {k: n for n, k in keys.items()}
+    weeks = range(1, played_weeks + 1)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tx_job = pool.submit(_get, token, f"league/{lk}/transactions;count=1000")
+        cal_job = pool.submit(_get, token, f"game/{game_key}/game_weeks")
+        roster_jobs = {(w, k): pool.submit(
+            _get, token, f"team/{k}/roster;week={w}/players/stats;type=week;week={w}")
+            for w in weeks for k in names}
+        moves = parse_transactions(tx_job.result())
+        try:
+            week_ends = parse_week_ends(cal_job.result()) or fallback_week_ends(C.SEASON)
+        except YahooError:
+            week_ends = fallback_week_ends(C.SEASON)
+        rosters = {}
+        for (w, k), job in roster_jobs.items():
+            rosters.setdefault(w, {})[k] = parse_week_roster(job.result())
+    return {"teams": names, "moves": moves, "rosters": rosters, "week_ends": week_ends}
