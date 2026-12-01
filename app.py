@@ -312,6 +312,32 @@ def season_awards(played_weeks):
         return {"error": f"Unexpected Yahoo response ({type(e).__name__}: {e})"}
 
 
+def pickup_card(title, rows):
+    st.markdown(f"#### {title}")
+    for i, r in enumerate(rows):
+        if i == 0:
+            st.markdown(f"**{r['player']}** ({r['pos']}), picked up by "
+                        f"**{r['team']}** {r['how']}  \n{r['pts']} points as a starter.  \n"
+                        f"*{r['comment']}*")
+        else:
+            st.caption(f"#{i + 1}: {r['player']} ({r['team']}), {r['pts']} points")
+    if not rows:
+        st.write("No pickups have started a game yet.")
+
+
+def drop_card(title, rows):
+    st.markdown(f"#### {title}")
+    for i, r in enumerate(rows):
+        if i == 0:
+            st.markdown(f"**{r['team']}** dropped **{r['player']}** ({r['pos']}).  \n"
+                        f"He's scored {r['pts']} points as a starter since.  \n"
+                        f"*{r['comment']}*")
+        else:
+            st.caption(f"#{i + 1}: {r['team']} dropped {r['player']}, {r['pts']} points since")
+    if not rows:
+        st.write("No dropped player has hurt anyone yet.")
+
+
 with tab_awards:
     if not use_yahoo:
         st.info("Awards need the live Yahoo connection, which isn't working right now. "
@@ -327,16 +353,7 @@ with tab_awards:
             else:
                 c1, c2, c3 = st.columns(3)
                 with c1, st.container(border=True):
-                    st.markdown("#### 🏆 Pickup of the Season")
-                    for i, r in enumerate(a["pickups"]):
-                        if i == 0:
-                            st.markdown(f"**{r['player']}** ({r['pos']}), picked up by "
-                                        f"**{r['team']}** {r['how']}  \n{r['pts']} points as a starter.  \n"
-                                        f"*{r['comment']}*")
-                        else:
-                            st.caption(f"#{i + 1}: {r['player']} ({r['team']}), {r['pts']} points")
-                    if not a["pickups"]:
-                        st.write("No pickups have started a game yet.")
+                    pickup_card("🏆 Pickup of the Season", a["pickups"])
                 with c2, st.container(border=True):
                     st.markdown("#### 🤝 Trade of the Season")
                     for i, r in enumerate(a["trades"]):
@@ -351,18 +368,14 @@ with tab_awards:
                     if not a["trades"]:
                         st.write("No trades have had a full week to play out yet.")
                 with c3, st.container(border=True):
-                    st.markdown("#### 🗑️ Worst Drop")
-                    for i, r in enumerate(a["drops"]):
-                        if i == 0:
-                            st.markdown(f"**{r['team']}** dropped **{r['player']}** ({r['pos']}).  \n"
-                                        f"He's scored {r['pts']} points as a starter since.  \n"
-                                        f"*{r['comment']}*")
-                        else:
-                            st.caption(f"#{i + 1}: {r['team']} dropped {r['player']}, "
-                                       f"{r['pts']} points since")
-                    if not a["drops"]:
-                        st.write("No dropped player has hurt anyone yet.")
-                st.text_area("Copy for WhatsApp", aw.whatsapp_text(a), height=130)
+                    drop_card("🗑️ Worst Drop", a["drops"])
+                # Second row: the same two awards without QBs, who win most raw-point contests
+                d1, d2 = st.columns(2)
+                with d1, st.container(border=True):
+                    pickup_card("🏆 Pickup of the Season (non-QB)", a["pickups_no_qb"])
+                with d2, st.container(border=True):
+                    drop_card("🗑️ Worst Drop (non-QB)", a["drops_no_qb"])
+                st.text_area("Copy for WhatsApp", aw.whatsapp_text(a), height=170)
                 since = f" since {a['since']:%b %d}" if a["since"] else ""
                 st.caption(f"Based on {a['moves_counted']} league moves{since} and "
                            f"{a['weeks']} finished weeks. Kickers and defenses aren't included. "

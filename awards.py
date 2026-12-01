@@ -96,7 +96,9 @@ def build_awards(season):
             pickups.append({"team": nm(team), "player": m["name"], "pos": m["pos"],
                             "pts": round(pts), "how": cost, "date": _date(tx["ts"])})
     pickups.sort(key=lambda r: -r["pts"])
-    for r in pickups[:TOP_N]:
+    pickups_no_qb = [r for r in pickups if r["pos"] != "QB"][:TOP_N]
+    pickups = pickups[:TOP_N]
+    for r in pickups + pickups_no_qb:
         r["comment"] = _pick(PICKUP_CHEERS, r["player"], team=r["team"])
 
     # ---- Worst Drop ----
@@ -107,7 +109,9 @@ def build_awards(season):
             worst.append({"team": nm(team), "player": m["name"], "pos": m["pos"],
                           "pts": round(pts), "new": nm(best), "date": _date(tx["ts"])})
     worst.sort(key=lambda r: -r["pts"])
-    for r in worst[:TOP_N]:
+    worst_no_qb = [r for r in worst if r["pos"] != "QB"][:TOP_N]
+    worst = worst[:TOP_N]
+    for r in worst + worst_no_qb:
         r["comment"] = _pick(DROP_ROASTS, r["player"] + r["team"], team=r["team"],
                              player=r["player"], new=r["new"], pts=r["pts"])
 
@@ -136,7 +140,10 @@ def build_awards(season):
         r["comment"] = _pick(TRADE_LINES, r["winner"] + r["loser"], winner=r["winner"],
                              loser=r["loser"])
 
-    return {"pickups": pickups[:TOP_N], "drops": worst[:TOP_N], "trades": trade_rows[:TOP_N],
+    # QBs score the most points, so they tend to win on raw totals. The no-QB lists give
+    # everyone else a shot; trades are left as they are.
+    return {"pickups": pickups, "drops": worst, "trades": trade_rows[:TOP_N],
+            "pickups_no_qb": pickups_no_qb, "drops_no_qb": worst_no_qb,
             "moves_counted": len(moves), "weeks": len(week_ends),
             "since": _date(min(t["ts"] for t in moves)) if moves else None}
 
@@ -155,4 +162,12 @@ def whatsapp_text(a):
     if a["drops"]:
         d = a["drops"][0]
         lines.append(f"Worst Drop: {d['team']} cut {d['player']}. {d['comment']}")
+    # Only add the no-QB winners when they're different players from the overall winners
+    for label, full, no_qb in (("Pickup of the Season (non-QB)", "pickups", "pickups_no_qb"),
+                               ("Worst Drop (non-QB)", "drops", "drops_no_qb")):
+        if a[no_qb] and (not a[full] or a[no_qb][0] is not a[full][0]):
+            r = a[no_qb][0]
+            what = (f"{r['player']} to {r['team']}, {r['pts']} points as a starter"
+                    if "Pickup" in label else f"{r['team']} cut {r['player']}")
+            lines.append(f"{label}: {what}. {r['comment']}")
     return "\n".join(lines)
